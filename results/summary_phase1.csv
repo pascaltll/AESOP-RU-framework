@@ -1,0 +1,4 @@
+seed,eta,bertscore_f1,rougel,bleu,tree_f1,status
+42,0.65,,,,,OK
+42,0.81,,,,,OK
+42,0.97,,,,,FAILED

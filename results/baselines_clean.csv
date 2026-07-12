@@ -1,0 +1,8 @@
+model,f1_clean_test
+RuBERT,99.25
+mBERT,100.0
+DistilmBERT,97.76
+RoBERTa,97.01
+ruGPT3,99.25
+GPT-2,76.65
+OPT,97.76
