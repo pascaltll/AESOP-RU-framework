@@ -2,372 +2,460 @@ import pandas as pd
 from nltk.tree import Tree
 import os
 import re
-import subprocess
-import threading
-import tempfile
 import codecs
-import ast
 from numpy.random import choice
 from rouge_score import rouge_scorer
 import itertools
+import sys
+from copy import deepcopy
+import ast
+import logging
+import numpy as np
+import stanza
+import torch
+import time
+from tqdm import tqdm
 
+# Configurar logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+# Dynamic path addition for constituency-from-dependency
+dependency_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'constituency-from-dependency')
+if dependency_path not in sys.path:
+    sys.path.append(dependency_path)
+try:
+    from dependency_parsing import spacy_json
+    from constituency_tree_builder.creator import dependency_tree_to_constituency_tree
+    from constituency_tree_builder.utils import json_to_dependency_tree
+    print("✅ Módulos clave importados.")
+except ImportError as e:
+    print(f"❌ Error de Importación: {e}")
+    sys.exit(1)
+
+# --- CONFIGURACIÓN AESOP ---
+AESOP_CONFIG = {
+    'rouge_weights': [0.4, 0.3, 0.3],
+    'adaptive_k': 5,
+    'adaptive_m': 10,
+    'heights': [0, 2, 3, 4],
+    'max_source_length': 128,
+    'max_target_length': 62,
+}
+
+# --- FUNCIONES DE MANIPULACIÓN DE ÁRBOLES ---
 def deleaf(parse_string):
-    tree = Tree.fromstring(parse_string.strip(), read_leaf=lambda s: "")
-    for sub in tree.subtrees():
-        for n, child in enumerate(sub):
-            if isinstance(child, str):
-                continue
-            if len(list(child.subtrees(filter=lambda x: x.label() == '-NONE-'))) == len(child.leaves()):
-                del sub[n]
-    oneline = tree.pformat(margin=10000, parens=[" ( ", " ) "])
-    oneline = re.sub(' +', ' ', oneline)
-    return oneline
-
-def convert_str(string):
-    new_list= []
-    for ele in string.split(" "):
-        if ")" in ele:
-            new_list.append(str(re.sub(r'^.*?\)', ')', ele)))
-        else:
-            new_list.append(ele)
-    new_str = " ".join(ele for ele in new_list)
-    return new_str
-
-def trim_tree_nltk(root, height):
+    """Versión robusta de deleaf"""
     try:
-        root.label()
-    except AttributeError:
-        return
+        parse_string = parse_string.strip()
+        if not parse_string or parse_string == "()":
+            return "(ROOT)"
+        
+        def remove_leaf_content(s):
+            pattern = r'\(([^()]+?)\)'
+            
+            def replace_leaf(match):
+                content = match.group(1).strip()
+                if re.match(r'^[A-Z][A-Z0-9-]*$', content):
+                    return f'({content})'
+                else:
+                    parts = content.split()
+                    if len(parts) > 1 and parts[0].isupper():
+                        return f'({parts[0]})'
+                    else:
+                        return '()'
+        
+            result = re.sub(pattern, replace_leaf, s)
+            return result
+        
+        previous = parse_string
+        current = remove_leaf_content(parse_string)
+        
+        while current != previous:
+            previous = current
+            current = remove_leaf_content(current)
+        
+        cleaned = re.sub(r'\s+', ' ', current).strip()
+        if not cleaned or cleaned == "()":
+            return "(ROOT)"
+        
+        return cleaned
+        
+    except Exception as e:
+        logging.warning(f"Error en deleaf robusto: {e}")
+        return "(ROOT)"
 
-    if height < 1:
-        return
-    all_child_state = []
-    #     print(root.label())
-    all_child_state.append(root.label())
-
-    if len(root) >= 1:
-        for child_index in range(len(root)):
-            child = root[child_index]
-            if trim_tree_nltk(child, height - 1):
-                all_child_state.append(trim_tree_nltk(child, height - 1))
-    #                 print(all_child_state)
-    return all_child_state
-
-
-# extract parses from corenlp output
-def extract_parses(fname):
-    f = codecs.getreader('utf-8')(open(fname, 'rb'))
-
-    count = 0
-    sentences = []
-    data = {'tokens':[], 'pos':[], 'parse':'', 'deps':[]}
-    for idx, line in enumerate(f):
-        if line.startswith('Sentence #'):
-            new_sent = True
-            new_pos = False
-            new_parse = False
-            new_deps = False
-            if idx == 0:
-                continue
-
-            # label_sentence(data)
-            # print ' '.join(data['tokens'])
-            # data['label'] = dataset[count]['label']
-            sentences.append(data)
-            count += 1
-
-            data = {'tokens':[], 'pos':[], 'parse':'', 'deps':[]}
-
-        # read original sentence
-        elif new_sent:
-            # data['sent'] = line.strip()
-            new_sent = False
-            new_pos = True
-
-        # read POS tags
-        elif new_pos and line.startswith('[Text='):
-            line = line.strip().split()
-            w = line[0].split('[Text=')[-1]
-            pos = line[-1].split('PartOfSpeech=')[-1][:-1]
-            data['tokens'].append(w)
-            data['pos'].append(pos)
-
-        # start reading const parses
-        elif (new_pos or new_parse) and line.strip() != '':
-            new_pos = False
-            new_parse = True
-            data['parse'] += ' '+line.strip()
-            data['pure_parse'] = convert_str(data['parse'])
-
-        # start reading deps
-        elif line.strip() == '':
-            new_parse = False
-            new_deps = True
-
-        elif new_deps and line.strip() != '':
-            line = line.strip()[:-1].split('(',1)
-            rel = line[0]
-            x1, x2 = line[1].split(', ')
-            x1 = x1.replace("'", "")
-            x2 = x2.replace("'", "")
-            x1 = int(x1.rsplit('-', 1)[-1])
-            x2 = int(x2.rsplit('-', 1)[-1])
-            data['deps'].append((rel, x1 - 1, x2 - 1))
-
+def prune_tree_aesop_style(parse_string, height):
+    """Poda AESOP - Versión corregida"""
+    if height == 0:
+        return parse_string
+    
+    try:
+        parse_string = parse_string.strip()
+        if not parse_string or parse_string == "()":
+            return "()"
+        
+        tree = Tree.fromstring(parse_string)
+        
+        def prune_recursive(node, current_depth):
+            if current_depth >= height:
+                if isinstance(node, Tree):
+                    return Tree(node.label(), [])
+                return node
+            
+            if isinstance(node, Tree):
+                new_children = []
+                for child in node:
+                    pruned_child = prune_recursive(child, current_depth + 1)
+                    if pruned_child is not None:
+                        new_children.append(pruned_child)
+                
+                if new_children:
+                    return Tree(node.label(), new_children)
+                else:
+                    return Tree(node.label(), [])
+            
+            return node
+        
+        pruned_tree = prune_recursive(tree, 0)
+        
+        if pruned_tree:
+            result = pruned_tree.pformat(margin=10000, parens=[" ( ", " ) "])
+            result = re.sub(r'\s+', ' ', result).strip()
+            return result
         else:
-            new_deps = False
+            return "()"
+    
+    except Exception as e:
+        logging.error(f"Error en poda AESOP H{height}: {e}")
+        return "(ROOT)"
 
-    # add last sentence
-    # label_sentence(data)
-    # data['label'] = dataset[count]['label']
-    sentences.append(data)
+def format_constituency_tree(ctree):
+    """Formatea el árbol de constituyentes"""
+    ctree = deepcopy(ctree)
+    nodes = [ctree]
+    while nodes:
+        node = nodes.pop()
+        for key in filter(lambda x: not x.startswith("_"), node.keys()):
+            nodes.append(node[key])
+        node["type"] = node.pop("_type")
+        if "_token" in node:
+            token = node.pop("_token")
+            node["text"] = token["text"]
+    return ctree
 
-    f.close()
+def map_to_ptb_label(label):
+    """Mapea etiquetas personalizadas a etiquetas PTB."""
+    label_map = {
+        "sentence": "ROOT",
+        "core": "S",
+        "predicate": "VP",
+        "object": "NP",
+        "subject": "NP",
+        "subordinative": "SBAR",
+        "subordinative-conjunction": "IN",
+        "compound-predicate": "VP",
+        "coordinative-conjunction": "CC",
+        "definition": "NP",
+        "restrictive-particle": "RB",
+        "endpunct": ".",
+    }
+    return label_map.get(label.upper(), label.upper())
 
-    return sentences
+def constituency_dict_to_ptb(tree_dict, level=0):
+    """Convierte diccionario de constituyentes a formato Penn Treebank"""
+    if "text" in tree_dict:
+        return f"({map_to_ptb_label(tree_dict['type'])} {tree_dict['text']})"
+    children_ptb = []
+    for key in sorted(tree_dict.keys()):
+        if key != "type":
+            child_ptb = constituency_dict_to_ptb(tree_dict[key], level + 1)
+            children_ptb.append(child_ptb)
+    return f"({map_to_ptb_label(tree_dict['type'])} {' '.join(children_ptb)})" if children_ptb else f"({map_to_ptb_label(tree_dict['type'])})"
 
-STANFORD_CORENLP = '../evaluation/apps/stanford-corenlp-full-2018-10-05'
-class stanford_parsetree_extractor:
-    def __init__(self):
-        self.stanford_corenlp_path = os.path.join(STANFORD_CORENLP, "*")
-        print("standford corenlp path:", self.stanford_corenlp_path)
-        self.output_dir = tempfile.TemporaryDirectory()
-        self.cmd = ['java', '-cp', self.stanford_corenlp_path,
-                    '-Xmx40g', 'edu.stanford.nlp.pipeline.StanfordCoreNLP',
-                    '-parse.model', 'edu/stanford/nlp/models/srparser/englishSR.ser.gz',
-                    '-annotators', 'tokenize,ssplit,pos,parse',
-                    '-ssplit.eolonly', '-outputFormat', 'text',
-                    '-outputDirectory', self.output_dir.name,
-                    '-file', None]
+# --- CLASE PRINCIPAL DE PARSING CON PROGRESO ---
+class russian_parsetree_extractor:
+    def __init__(self, gpu_id=0):
+        self.stats = {
+            'total_processed': 0,
+            'successful_parses': 0,
+            'failed_parses': 0,
+            'start_time': None,
+            'estimated_time': None
+        }
+        self.gpu_id = gpu_id
+        
+        # Configurar GPU
+        torch.cuda.set_device(gpu_id)
+        logging.info(f"Inicializando parser en GPU {gpu_id}")
+        
+        # Cargar pipeline Stanza una sola vez
+        try:
+            self.nlp = stanza.Pipeline(
+                lang='ru', 
+                processors='tokenize,pos,lemma,depparse,ner', 
+                use_gpu=True, 
+                device=f'cuda:{gpu_id}',
+                batch_size=16,
+                logging_level='WARN'
+            )
+            logging.info(f"✅ Pipeline Stanza cargado en GPU {gpu_id}")
+        except Exception as e:
+            logging.error(f"❌ Error cargando Stanza: {e}")
+            raise
 
-    def run(self, file):
-        print("parsing file:", file)
-        self.cmd[-1] = file
-        out = subprocess.run(
-            self.cmd,
-            cwd=os.getcwd(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE)
-        print(out)
-        parsed_file = \
-            os.path.join(
-                self.output_dir.name,
-                os.path.split(file)[1] + ".out")
-        return [e['pure_parse'] for e in
-                extract_parses(parsed_file)], [e['parse'] for e in extract_parses(parsed_file)]
+    def process_single_sentence(self, sentence, sentence_id):
+        """Procesa una sola oración de forma robusta"""
+        try:
+            if not sentence.strip():
+                return "(ROOT)", "(ROOT)"
+            
+            # Limpiar oración
+            sentence_clean = sentence.replace('za', 'за').strip()
+            if len(sentence_clean.split()) > 100:
+                sentence_clean = ' '.join(sentence_clean.split()[:50])
+            
+            # Procesar con Stanza
+            doc = self.nlp(sentence_clean)
+            
+            # Convertir a JSON de dependencias
+            ds_json = spacy_json(sentence_clean)
+            dependency_tree = json_to_dependency_tree(ds_json)
+            constituency_tree_dict = dependency_tree_to_constituency_tree(dependency_tree)
+            formatted_tree = format_constituency_tree(constituency_tree_dict)
+            ptb_string = constituency_dict_to_ptb(formatted_tree)
+            
+            # Validar resultado
+            if ptb_string and ptb_string != "()" and len(ptb_string) > 10:
+                pure_parse = deleaf(ptb_string)
+                if pure_parse and pure_parse != "()":
+                    return pure_parse, ptb_string
+            
+            return "(ROOT)", "(ROOT)"
+            
+        except Exception as e:
+            logging.warning(f"Error procesando oración {sentence_id}: {e}")
+            return "(ROOT)", "(ROOT)"
+
+    def run(self, file_path, progress_bar=None):
+        """Ejecuta parsing en un archivo completo con barra de progreso"""
+        logging.info(f"📖 Cargando archivo: {file_path}")
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                sentences = [line.strip() for line in f if line.strip()]
+            
+            if not sentences:
+                logging.warning(f"Archivo vacío: {file_path}")
+                return ["(ROOT)"] * len(sentences), ["(ROOT)"] * len(sentences)
+                
+            logging.info(f"📝 Procesando {len(sentences)} oraciones en GPU {self.gpu_id}")
+            
+            pure_parses = []
+            full_parses = []
+            
+            # Inicializar tiempo
+            self.stats['start_time'] = time.time()
+            start_time = self.stats['start_time']
+            
+            # Crear barra de progreso si no se proporciona
+            if progress_bar is None:
+                progress_bar = tqdm(total=len(sentences), desc=f"GPU{self.gpu_id} Parsing", 
+                                  unit="sent", ncols=100, position=self.gpu_id)
+            
+            # Procesamiento secuencial con barra de progreso
+            for i, sentence in enumerate(sentences):
+                self.stats['total_processed'] += 1
+                
+                # Calcular tiempo estimado
+                if i > 0 and i % 10 == 0:
+                    elapsed = time.time() - start_time
+                    sentences_per_second = i / elapsed
+                    remaining_time = (len(sentences) - i) / sentences_per_second if sentences_per_second > 0 else 0
+                    
+                    # Actualizar barra de progreso
+                    progress_bar.set_postfix({
+                        'ETA': f"{remaining_time:.1f}s",
+                        'SPS': f"{sentences_per_second:.1f}",
+                        'Success': f"{self.stats['successful_parses']}/{i}"
+                    })
+                
+                pure_parse, full_parse = self.process_single_sentence(sentence, i+1)
+                pure_parses.append(pure_parse)
+                full_parses.append(full_parse)
+                
+                if pure_parse != "(ROOT)":
+                    self.stats['successful_parses'] += 1
+                else:
+                    self.stats['failed_parses'] += 1
+                
+                progress_bar.update(1)
+                
+                # Liberar memoria periódicamente
+                if i % 100 == 0:
+                    torch.cuda.empty_cache()
+            
+            progress_bar.close()
+            
+            # Estadísticas finales
+            total_time = time.time() - start_time
+            success_rate = (self.stats['successful_parses'] / self.stats['total_processed']) * 100
+            logging.info(f"✅ Parsing completado en {total_time:.1f}s: {self.stats['successful_parses']}/{self.stats['total_processed']} ({success_rate:.1f}%) - {self.stats['total_processed']/total_time:.1f} oraciones/segundo")
+            
+            return pure_parses, full_parses
+            
+        except Exception as e:
+            logging.error(f"❌ Error procesando archivo {file_path}: {e}")
+            if progress_bar:
+                progress_bar.close()
+            return ["(ROOT)"] * len(sentences), ["(ROOT)"] * len(sentences)
 
     def cleanup(self):
-        self.output_dir.cleanup()
+        """Limpia recursos"""
+        if hasattr(self, 'nlp'):
+            del self.nlp
+        torch.cuda.empty_cache()
 
-def remove_leaves_from_tree(root):
-    # if we get to the leaf nodes, then return
+# ... (el resto de las funciones se mantienen igual)
+def validate_aesop_format(source_line, target_line):
+    """Valida el formato específico de AESOP"""
     try:
-        root.label()
-    except AttributeError:
-        return
-    all_child_state = []
-    all_child_state.append([root.label()])
-    for child in root:
-        if remove_leaves_from_tree(child):
-            all_child_state.append(remove_leaves_from_tree(child))
-    return all_child_state
+        source_parts = source_line.split('<sep>')
+        target_parts = target_line.split('<sep>')
+        
+        if len(source_parts) != 3:
+            return False, f"Source debe tener exactamente 3 partes: {len(source_parts)}"
+        if len(target_parts) != 2:
+            return False, f"Target debe tener exactamente 2 partes: {len(target_parts)}"
+        
+        src_sentence, src_full_parse, target_pruned_parse = source_parts
+        target_pruned_parse_dup, paraphrase = target_parts
+        
+        for parse in [src_full_parse, target_pruned_parse, target_pruned_parse_dup]:
+            parse = parse.strip()
+            if not parse.startswith('(') or not parse.endswith(')'):
+                return False, f"Parse inválido: {parse[:50]}..."
+        
+        if target_pruned_parse != target_pruned_parse_dup:
+            return False, "Target parse duplicado no coincide"
+        
+        if not src_sentence.strip() or not paraphrase.strip():
+            return False, "Oración fuente o paráfrasis vacía"
+            
+        return True, "Formato AESOP válido"
+        
+    except Exception as e:
+        return False, f"Error en validación: {e}"
 
-def clean_tuple_str(tuple_str):
-    new_str_ls = []
-    if len(tuple_str) == 1:
-        new_str_ls.append(tuple_str[0])
-    else:
-        for i in str(tuple_str).split(", "):
-            if i.count("'") == 2:
-                new_str_ls.append(i.replace("'", ""))
-            elif i.count("'") == 1:
-                new_str_ls.append(i.replace("\"", ""))
-    str_join = ' '.join(ele for ele in new_str_ls)
-    return string_comma(str_join)
+def rouge_score_single(reference, candidate):
+    """Calcula ROUGE entre dos strings individuales"""
+    try:
+        scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
+        scores = scorer.score(reference, candidate)
+        return scores['rouge1'].fmeasure, scores['rouge2'].fmeasure, scores['rougeL'].fmeasure
+    except Exception as e:
+        logging.warning(f"Error calculando ROUGE: {e}")
+        return 0.0, 0.0, 0.0
 
-def prune_tree(parse_string, height):
-    parse_tree = Tree.fromstring(parse_string)
-    non_leaf_tree = remove_leaves_from_tree(parse_tree)
-    final_str = clean_tuple_str(to_tuple(trim_tree(non_leaf_tree, height)))
-    return final_str
-
-def rouge_score(string, ls):
-    scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
-    rouge_result = [scorer.score(string, ls[i]) for i in range(len(ls))]
-    rouge1 = [i["rouge1"].fmeasure for i in rouge_result]
-    rouge2 = [i["rouge2"].fmeasure for i in rouge_result]
-    rougeL = [i["rougeL"].fmeasure for i in rouge_result]
-    return rouge1, rouge2, rougeL
-
-def trim_tree(root, height):
-    if isinstance(root, str):
-        return root
-    if height < 1:
-        return
-
-    all_child_state = []
-    all_child_state.extend(root[0])
-
-    for child in root[1:]:
-        if trim_tree(child, height - 1):
-            all_child_state.append(trim_tree(child, height - 1))
-    return all_child_state
-
-def string_comma(string):
-    start = 0
-    new_string = ''
-    while start < len(string):
-        if string[start:].find(",") == -1:
-            new_string += string[start:]
-            break
-        else:
-            index = string[start:].find(",")
-            if string[start - 2] != "(":
-                new_string += string[start:start + index]
-                new_string += " "
+def aesop_adaptive_selection(level_dict, freq_dict, src_parse_pruned, k=5, m=10):
+    """Selección adaptativa AESOP"""
+    all_parses = list(level_dict.keys())
+    
+    if not all_parses:
+        logging.warning("No hay parses disponibles para selección adaptativa")
+        return []
+    
+    similarities = []
+    for candidate_parse in all_parses:
+        if candidate_parse == src_parse_pruned:
+            continue
+            
+        rouge1, rouge2, rougeL = rouge_score_single(src_parse_pruned, candidate_parse)
+        similarity_score = (AESOP_CONFIG['rouge_weights'][0] * rouge1 + 
+                          AESOP_CONFIG['rouge_weights'][1] * rouge2 + 
+                          AESOP_CONFIG['rouge_weights'][2] * rougeL)
+        
+        similarities.append((candidate_parse, similarity_score))
+    
+    similarities.sort(key=lambda x: x[1], reverse=True)
+    top_m_parses = [parse for parse, score in similarities[:m]]
+    
+    if not top_m_parses:
+        logging.warning("No se encontraron parses similares")
+        return []
+    
+    selected_target_parses = []
+    
+    for src_parse_candidate in top_m_parses:
+        if src_parse_candidate in level_dict and src_parse_candidate in freq_dict:
+            target_parses = level_dict[src_parse_candidate]
+            target_freqs = freq_dict[src_parse_candidate]
+            
+            if not target_parses:
+                continue
+                
+            total_freq = sum(target_freqs)
+            if total_freq == 0:
+                probabilities = [1.0 / len(target_freqs)] * len(target_freqs)
             else:
-                new_string = new_string[:start-1] +", "
-            start = start + index + 1
-    return new_string
-
-def to_tuple(lst):
-    return tuple(to_tuple(i) if isinstance(i, list) else i for i in lst)
-
-
-def trim_str(string, height):
-    return clean_tuple_str(to_tuple(trim_tree_nltk(Tree.fromstring(string), height)))
-
-
-
-def generate_dict(lines):
-    result = {}
-    for line in lines:
-        line = line.strip("\n").split("\t")
-        tuple_str = ast.literal_eval(line[0])
-        if tuple_str[0] in result:
-            result[tuple_str[0]].append(tuple_str[1])
-        else:
-            result[tuple_str[0]] = [tuple_str[1]]
-
-        if tuple_str[1] in result:
-            result[tuple_str[1]].append(tuple_str[0])
-        else:
-            result[tuple_str[1]] = [tuple_str[0]]
+                probabilities = [freq / total_freq for freq in target_freqs]
+            
+            k_per_m = max(1, k // len(top_m_parses))
+            
+            try:
+                sampled_indices = choice(
+                    range(len(target_parses)), 
+                    size=min(k_per_m, len(target_parses)), 
+                    p=probabilities, 
+                    replace=False
+                )
+                sampled_parses = [target_parses[i] for i in sampled_indices]
+                selected_target_parses.extend(sampled_parses)
+            except Exception as e:
+                logging.warning(f"Error en muestreo: {e}")
+                max_freq_idx = target_freqs.index(max(target_freqs))
+                selected_target_parses.append(target_parses[max_freq_idx])
+    
+    result = selected_target_parses[:k]
+    logging.info(f"Selección adaptativa: {len(result)} target parses seleccionados")
     return result
 
+def load_frequency_stats_improved(output_dir, height):
+    """Carga estadísticas de frecuencia - VERSIÓN CORREGIDA"""
+    stats_file = f"{output_dir}/frequency_stats/freq_H{height}.txt"
+    
+    if not os.path.exists(stats_file):
+        logging.warning(f"Archivo de estadísticas no encontrado: {stats_file}")
+        return {}, {}
+    
+    level_dict = {}
+    freq_dict = {}
+    
+    with open(stats_file, "r", encoding="utf-8") as f:
+        for line_num, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or '\t' not in line:
+                continue
+                
+            try:
+                parts = line.split('\t')
+                if len(parts) >= 3:
+                    src_parse = parts[0].strip()
+                    tgt_parse = parts[1].strip()
+                    frequency = int(parts[2].strip())
+                    
+                    if src_parse not in level_dict:
+                        level_dict[src_parse] = []
+                    level_dict[src_parse].append(tgt_parse)
+                    
+                    if src_parse not in freq_dict:
+                        freq_dict[src_parse] = []
+                    freq_dict[src_parse].append(frequency)
+                    
+            except (ValueError, IndexError) as e:
+                logging.warning(f"Línea {line_num} ignorada: {line} -> Error: {e}")
+                continue
+    
+    logging.info(f"Cargadas estadísticas: {len(level_dict)} parses fuente únicos")
+    return level_dict, freq_dict
 
-def generate_counts_dict(lines):
-    result = {}
-    for line in lines:
-        line = line.strip("\n").split("\t")
-        tuple_str = ast.literal_eval(line[0])
-        if tuple_str[0] in result:
-            result[tuple_str[0]].append(int(line[1]))
-        else:
-            result[tuple_str[0]] = [int(line[1])]
-
-        if tuple_str[1] in result:
-            result[tuple_str[1]].append(int(line[1]))
-        else:
-            result[tuple_str[1]] = [int(line[1])]
-    return result
-
-def pick_n_parses_freqs(level, freq, res1, n):
-    # helper function to step2_rouge()
-    all_parses = list(level.keys())
-    return_result = []
-    for i in res1:
-        candidate_ls = level[all_parses[i]]
-        freq_ls = freq[all_parses[i]]
-        prob_ls = [item / sum(freq_ls) for item in freq_ls]
-        if n < len(candidate_ls):
-            return_result.append(choice(candidate_ls, n, replace=False, p=prob_ls).tolist())
-        else:
-            return_result.append(candidate_ls)
-    return list(itertools.chain.from_iterable(return_result))
-
-
-def step2_rouge(level, freq, src_str, level_n, k_picks=5, n=2):
-    """
-    :param src_str: the source parse -- string
-    :param level_n: level_n is the index of the level we are targeting at: (0, 5), (1, 4), (2, 3)
-    :param k_picks: find k most similar parse strings
-    :param n: pick n tgt template parse for each similar parse
-    :return: the returned k_picks*n possible tgt parses based on rouge scores
-    """
-    # level = levels[level_n]
-    # freq = freqs[level_n]
-    all_parses = list(level.keys())
-    rouge1, rouge2, rougeL = rouge_score(src_str, all_parses)
-    res1_before_pick = sorted(range(len(rouge1)), key=lambda sub: rouge1[sub])
-    res2_before_pick = sorted(range(len(rouge2)), key=lambda sub: rouge2[sub])
-    resL_before_pick = sorted(range(len(rougeL)), key=lambda sub: rougeL[sub])
-    res1, res2, resL = res1_before_pick[-k_picks:], res2_before_pick[-k_picks:], resL_before_pick[-k_picks:]
-
-    w1, w2, w3 = 0.2, 0.3, 0.5
-    weighted_res = [w1 * x + w2 * y + w3 * z for x, y, z in zip(res1_before_pick, res2_before_pick, resL_before_pick)]
-    resW = sorted(range(len(weighted_res)), key=lambda sub: rougeL[sub])[-k_picks:]
-
-    print("start parsing rouge 1")
-    # parses_1 = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in res1]))
-    parses_1 = pick_n_parses_freqs(level, freq, res1, n)
-    print("start parsing rouge 2")
-    # parse_2 = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in res2]))
-    parses_2 = pick_n_parses_freqs(level, freq, res2, n)
-    print("start parsing rouge L")
-    # parse_L = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in resL]))
-    parses_L = pick_n_parses_freqs(level, freq, resL, n)
-    print("start parsing rouge weighted")
-    # parses_weighted = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in
-    #                                                    resW]))
-    parses_weighted = pick_n_parses_freqs(level, freq, resW, n)
-    return parses_1, parses_2, parses_L, parses_weighted
-
-# add for rebuttal -- adding new experiments for always choose the most frequent target parses
-def pick_n_parses_freqs_new(level, freq, res1, n):
-    # helper function to step2_rouge()
-    all_parses = list(level.keys())
-    return_result = []
-    for i in res1:
-        # the candidate list that contains all the parses
-        candidate_ls = level[all_parses[i]]
-        freq_ls = freq[all_parses[i]]
-        return_result.append([candidate_ls[freq_ls.index(max(freq_ls))]])
-    return list(itertools.chain.from_iterable(return_result))
-
-def step2_rouge_new(level, freq, src_str, level_n, k_picks=10, n=1):
-    """
-    :param src_str: the source parse -- string
-    :param level_n: level_n is the index of the level we are targeting at: (0, 5), (1, 4), (2, 3)
-    :param k_picks: find k most similar parse strings
-    :param n: pick n tgt template parse for each similar parse
-    :return: the returned k_picks*n possible tgt parses based on rouge scores
-    """
-    # level = levels[level_n]
-    # freq = freqs[level_n]
-    all_parses = list(level.keys())
-    rouge1, rouge2, rougeL = rouge_score(src_str, all_parses)
-    res1_before_pick = sorted(range(len(rouge1)), key=lambda sub: rouge1[sub])
-    res2_before_pick = sorted(range(len(rouge2)), key=lambda sub: rouge2[sub])
-    resL_before_pick = sorted(range(len(rougeL)), key=lambda sub: rougeL[sub])
-    res1, res2, resL = res1_before_pick[-k_picks:], res2_before_pick[-k_picks:], resL_before_pick[-k_picks:]
-
-    w1, w2, w3 = 0.2, 0.3, 0.5
-    weighted_res = [w1 * x + w2 * y + w3 * z for x, y, z in zip(res1_before_pick, res2_before_pick, resL_before_pick)]
-    resW = sorted(range(len(weighted_res)), key=lambda sub: weighted_res[sub])[-k_picks:]
-
-    print("start parsing rouge 1")
-    # parses_1 = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in res1]))
-    parses_1 = pick_n_parses_freqs(level, freq, res1, n)
-    print("start parsing rouge 2")
-    # parse_2 = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in res2]))
-    parses_2 = pick_n_parses_freqs(level, freq, res2, n)
-    print("start parsing rouge L")
-    # parse_L = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in resL]))
-    parses_L = pick_n_parses_freqs(level, freq, resL, n)
-    print("start parsing rouge weighted")
-    # parses_weighted = list(itertools.chain.from_iterable([level[all_parses[i]][:n] for i in
-    #                                                    resW]))
-    parses_weighted = pick_n_parses_freqs_new(level, freq, resW, n)
-    return parses_1, parses_2, parses_L, parses_weighted
-
+# Alias para compatibilidad
+load_frequency_stats = load_frequency_stats_improved
