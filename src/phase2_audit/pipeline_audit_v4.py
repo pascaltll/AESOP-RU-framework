@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, AutoModelForSequenceClassification
 
 # --- CONFIGURACIÓN DE PATHS (Nivel: experimento_2_auditoria) ---
-sys.path.append(os.path.abspath("../constituency-from-dependency"))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ds_to_ps")))
 sys.path.append(os.path.abspath(".."))
 from helper.utils import russian_parsetree_extractor
 

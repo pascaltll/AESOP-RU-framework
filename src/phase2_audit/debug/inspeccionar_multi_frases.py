@@ -6,10 +6,10 @@ import stanza
 from nltk.tree import Tree
 
 # Configuración de herencia MFTI
-sys.path.append(os.path.abspath("../constituency-from-dependency"))
-sys.path.append(os.path.abspath(".."))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ds_to_ps")))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 from helper.utils import russian_parsetree_extractor
-from pipeline_auditoria_completo import map_leaves_to_stanza_indices
+from pipeline_audit_v4 import map_leaves_to_stanza_indices
 
 AESOP_SEPARATOR = "##SEP##"
 G1_TEST_PATH = "./data/test_clean_g1.txt"

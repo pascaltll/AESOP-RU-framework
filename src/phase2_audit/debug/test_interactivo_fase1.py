@@ -11,8 +11,8 @@ import torch
 import transformers
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 
-sys.path.append(os.path.abspath("./constituency-from-dependency"))
-sys.path.append(os.path.abspath("."))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ds_to_ps")))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 
 from helper.utils import russian_parsetree_extractor, deleaf
 

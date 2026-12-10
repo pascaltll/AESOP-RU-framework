@@ -5,8 +5,8 @@ import re
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 
 # Configuración de rutas nativas de tu tesis
-sys.path.append(os.path.abspath("../constituency-from-dependency"))
-sys.path.append(os.path.abspath(".."))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ds_to_ps")))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 from helper.utils import russian_parsetree_extractor, deleaf
 
 AESOP_MODEL_PATH = "../results/bart-full_baseline_00_seed_42"

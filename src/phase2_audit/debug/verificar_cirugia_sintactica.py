@@ -4,8 +4,8 @@ import stanza
 from nltk.tree import Tree
 
 # --- CONFIGURACIÓN DE PATHS ---
-sys.path.append(os.path.abspath("../constituency-from-dependency"))
-sys.path.append(os.path.abspath(".."))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ds_to_ps")))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 from helper.utils import russian_parsetree_extractor
 
 G1_TEST_PATH = "./data/test_clean_g1.txt"

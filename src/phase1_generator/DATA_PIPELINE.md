@@ -36,7 +36,7 @@ processed_data/ru-paraphrase-NMT-Leipzig-MASK-EXP_10/
         ▼
 [train_custom_mask.py]  ←── Phase 1: fine-tune ru-BART-large
         │                   launched via run_custom_mask_experiments.sh
-        │                   or resume_trainig.sh / launch_remaining.sh
+        │                   or resume_training.sh / launch_remaining.sh
         │                   uses: accelerate launch, AdamW 8-bit, FP16
         │                   η masking applied at runtime via --mask_probability
         │
@@ -133,7 +133,7 @@ bart-random_mask_{03,05,09,29,49}             ← random masking variants
 | 2025-12-09 | train_v4.py | Improved version |
 | 2026-05-29 | train_custom_mask.py | **Definitive**: Custom Masked Loss |
 | 2026-05-29 | run_custom_mask_experiments.sh | Main launcher (η=0-49%) |
-| 2026-06-01 | resume_trainig.sh | Resume remaining seeds |
+| 2026-06-01 | resume_training.sh | Resume remaining seeds |
 | 2026-06-05 | launch_remaining.sh | Extra η values (65%, 81%, 97%) |
 
 ## Key dependencies chain

@@ -18,7 +18,7 @@ from tqdm import tqdm
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-dependency_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'constituency-from-dependency')
+dependency_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ds_to_ps')
 if dependency_path not in sys.path:
     sys.path.append(dependency_path)
 

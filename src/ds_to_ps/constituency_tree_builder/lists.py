@@ -363,7 +363,9 @@ _actional_adjectives_specific_lemmas = {
 
 _aux_verb_specific_lemmas = _action_verb_specific_lemmas | _perceptional_verb_specific_lemmas | _actional_adjectives_specific_lemmas
 
-with open(os.path.join("resources", "verbal-nouns.txt"), encoding="utf-8") as f:
+# AESOP-RU change: resolve the resource relative to this file, not the current working directory
+_RESOURCES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resources")
+with open(os.path.join(_RESOURCES_DIR, "verbal-nouns.txt"), encoding="utf-8") as f:
     _verbal_nouns = {word.strip() for word in f.readlines() if len(word.strip()) > 0}
 
 _parts_names = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]

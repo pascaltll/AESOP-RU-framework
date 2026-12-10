@@ -11,8 +11,8 @@ from torch.utils.data import DataLoader, TensorDataset
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, AutoModelForSequenceClassification
 
 # --- CONFIGURACIÓN DE PATHS ---
-sys.path.append(os.path.abspath("../constituency-from-dependency"))
-sys.path.append(os.path.abspath(".."))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ds_to_ps")))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 from helper.utils import russian_parsetree_extractor
 
 CLASSIFIERS_DIR = "./clasificadores_frozen"
@@ -82,7 +82,7 @@ def main():
     stanza_words = [w.text for s in doc.sentences for w in s.words]
     
     # Importación diferida para el mapeador léxico que programamos en el pipeline completo
-    from pipeline_auditoria_completo import map_leaves_to_stanza_indices
+    from pipeline_audit_v4 import map_leaves_to_stanza_indices
     
     # Procesar la generación para ambos modelos
     textos_parafraseados_finales = []

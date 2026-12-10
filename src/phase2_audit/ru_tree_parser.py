@@ -19,9 +19,9 @@ from copy import deepcopy
 import torch
 from tqdm import tqdm
 
-# ── Paths hacia constituency-from-dependency ──────────────────────────────────
+# ── Path hacia el conversor DS→PS (src/ds_to_ps) ──────────────────────────────────
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-_CONST_DEP_PATH = os.path.join(_THIS_DIR, "constituency-from-dependency")
+_CONST_DEP_PATH = os.path.normpath(os.path.join(_THIS_DIR, "..", "ds_to_ps"))
 if _CONST_DEP_PATH not in sys.path:
     sys.path.insert(0, _CONST_DEP_PATH)
 
@@ -31,7 +31,7 @@ try:
 except ImportError as e:
     raise ImportError(
         f"No se pudo importar constituency_tree_builder: {e}\n"
-        f"Verifica que constituency-from-dependency esté en: {_CONST_DEP_PATH}"
+        f"Verifica que el conversor DS→PS esté en: {_CONST_DEP_PATH}"
     )
 
 # ── Mapa de etiquetas — confirmado en Mi_procesamiento_datos_RU.ipynb ─────────

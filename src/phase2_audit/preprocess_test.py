@@ -12,7 +12,7 @@ import random
 from tqdm import tqdm
 
 # Forzar la inclusión de las rutas locales prioritarias
-sys.path.append(os.path.abspath("./constituency-from-dependency"))
+sys.path.append(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ds_to_ps")))
 sys.path.append(os.path.abspath("."))
 
 from helper.utils import russian_parsetree_extractor

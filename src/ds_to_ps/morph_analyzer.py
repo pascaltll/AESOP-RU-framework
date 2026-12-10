@@ -1,6 +1,6 @@
 # Copyright © 2023 Anatoliy Poletaev, Ilya Paramonov, Elena Boychuk. All rights reserved.
 
-from pymorphy2 import MorphAnalyzer
+from pymorphy3 import MorphAnalyzer  # AESOP-RU change: pymorphy2 is unmaintained and breaks on Python >= 3.11
 
 morph = MorphAnalyzer()
 
