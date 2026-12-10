@@ -18,7 +18,8 @@ src/
 │   ├── main.py                  # Entry point for DS→PS conversion
 │   ├── dependency_parsing.py    # Stanza-based dependency parser
 │   ├── constituency_tree_builder/  # Tree construction modules
-│   └── resources/               # SynTagRus verbal nouns list
+│   ├── resources/               # SynTagRus verbal nouns list
+│   └── NOTICE.md                # Origin (GPL-3.0 upstream) and local changes
 ├── phase1_generator/            # Phase 1: paraphrase generator training
 │   ├── train_custom_mask.py     # ru-BART-large fine-tuning with Custom Masked Loss
 │   ├── data_processing.py       # Leipzig corpus preprocessing
@@ -42,6 +43,8 @@ data/
 └── test_sentences/              # 137 deduplicated test sentences (66 G1 + 71 G2)
 
 results/                         # Experimental CSVs (Phase 1 & 2 metrics)
+tests/                           # Static checks, import smoke test, generation smoke test
+legacy/                          # Old scripts kept for reference (not maintained)
 ```
 
 Full processed data and model checkpoints are hosted on [HuggingFace](https://huggingface.co/datasets/jctuesta/aesop-ru-data).
@@ -51,10 +54,21 @@ Full processed data and model checkpoints are hosted on [HuggingFace](https://hu
 ```bash
 git clone https://github.com/pascaltll/AESOP-RU-framework.git
 cd AESOP-RU-framework
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+python -m spacy download ru_core_news_lg
 ```
 
-Tested with Python 3.9+, PyTorch 2.1+, on 2× RTX 2080 Ti (11 GB VRAM each).
+Tested with Python 3.9–3.11, PyTorch 2.1+, on 2× RTX 2080 Ti (11 GB VRAM each).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest tests/test_static.py            # fast checks (also run in CI)
+pytest tests/test_imports.py           # core modules import (needs the full environment)
+RUN_HF_TEST=1 pytest tests/test_generation.py -s   # downloads ~1.5 GB, generates a paraphrase
+```
 
 ## Running the experiments
 
