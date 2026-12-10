@@ -1,4 +1,9 @@
-"""End-to-end smoke test: load a published checkpoint and generate a paraphrase.
+"""Smoke test: load a published checkpoint and run generation with the pipeline's recipe.
+
+This checks that the *mechanics* work (the checkpoint loads, the tokenizer handles the
+##SEP## format and the model emits "<tree> ##SEP## <paraphrase>"). It deliberately does NOT
+assert paraphrase quality: outputs of the released checkpoints are noisy (dropped letters,
+occasional repetition loops), see the README.
 
 Downloads ~1.5 GB from Hugging Face on first run, so it is opt-in:
 
@@ -28,7 +33,7 @@ SOURCE = (
 )
 
 
-def test_checkpoint_generates_text():
+def test_checkpoint_generation_runs():
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
     hub = pytest.importorskip("huggingface_hub")
@@ -45,17 +50,22 @@ def test_checkpoint_generates_text():
     tok.src_lang = "ru_RU"
     model = transformers.AutoModelForSeq2SeqLM.from_pretrained(path).eval()
 
-    inputs = tok([SOURCE], return_tensors="pt", truncation=True, max_length=512)
+    inputs = tok([SOURCE], return_tensors="pt", truncation=True, max_length=640)
     with torch.no_grad():
         out = model.generate(
             **inputs,
             forced_bos_token_id=tok.lang_code_to_id["ru_RU"],
-            num_beams=5,
-            max_length=200,
+            max_length=256,
+            num_beams=4,
+            early_stopping=True,
+            repetition_penalty=1.3,
         )
-    text = tok.batch_decode(out, skip_special_tokens=True)[0]
-    paraphrase = text.rsplit(SEP, 1)[1].strip() if SEP in text else text.strip()
-    print(f"\nRAW:        {text}\nPARAPHRASE: {paraphrase}")
+    # Same decoding as pipeline_audit_v5.py: keep special tokens so ##SEP## survives.
+    raw = tok.decode(out[0], skip_special_tokens=False)
+    for t in ("<s>", "</s>", "<pad>"):
+        raw = raw.replace(t, "")
+    paraphrase = raw.split(SEP)[-1].strip() if SEP in raw else raw.strip()
+    print(f"\nRAW:        {raw}\nPARAPHRASE: {paraphrase}")
 
-    assert paraphrase, "empty generation"
-    assert re.search(r"[А-Яа-яЁё]{3,}", paraphrase), f"no Russian words in output: {paraphrase!r}"
+    assert SEP in raw, "model did not emit the '<tree> ##SEP## <paraphrase>' format"
+    assert re.search(r"[А-Яа-яЁё]{2,}", paraphrase), f"no Russian text after ##SEP##: {paraphrase!r}"
