@@ -1,18 +1,33 @@
 # AESOP-RU Requirements
-# Tested on Python 3.9+ with CUDA 11.8
+# Tested on Python 3.9–3.11 (CPU works for inference; training used CUDA 11.8)
+#
+# Besides these packages, two language models are needed at run time:
+#   python -m spacy download ru_core_news_lg
+#   (Stanza downloads its Russian SynTagRus model on first use)
 
 # Core
 torch>=2.1.0
 transformers>=4.36.0
 tokenizers>=0.15.0
+sentencepiece>=0.1.99
+protobuf>=3.20
+datasets>=2.14.0
+evaluate>=0.4.0
 
 # NLP parsing
 stanza>=1.7.0
 spacy>=3.7.0
+natasha>=1.6.0
+razdel>=0.5.0
+pymorphy3>=1.2.0    # maintained drop-in replacement for pymorphy2 (breaks on Python >= 3.11)
+sentence-splitter>=1.4
+nltk>=3.8
 
 # Metrics
 bert-score>=0.3.13
 sacrebleu>=2.3.0
+rouge>=1.0.1
+rouge-score>=0.1.2
 zss>=1.2.0          # Tree Edit Distance
 
 # Data processing
@@ -30,3 +45,4 @@ seaborn>=0.13.0
 # Utilities
 tqdm>=4.66.0
 pyyaml>=6.0.0
+GitPython>=3.1.0    # records the git commit in run logs
