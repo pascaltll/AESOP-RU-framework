@@ -1,5 +1,5 @@
 # AESOP-RU Requirements
-# Tested on Python 3.9–3.11 (CPU works for inference; training used CUDA 11.8)
+# Tested on Python 3.9+ with CUDA 11.8 (smoke tests re-checked on Python 3.11, CPU)
 #
 # Besides these packages, two language models are needed at run time:
 #   python -m spacy download ru_core_news_lg

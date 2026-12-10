@@ -59,7 +59,7 @@ pip install -r requirements.txt
 python -m spacy download ru_core_news_lg
 ```
 
-Tested with Python 3.9–3.11, PyTorch 2.1+, on 2× RTX 2080 Ti (11 GB VRAM each).
+Tested with Python 3.9+, PyTorch 2.1+ (smoke tests re-checked on Python 3.11, CPU), on 2× RTX 2080 Ti (11 GB VRAM each).
 
 ## Tests
 
